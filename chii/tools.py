@@ -936,11 +936,11 @@ def notify():
 notify()
 
 def get_growth_rates(params, c):
-    # IMPORTANT: gives growth rates under external concentrations but does not account for ecology (i.e., resource competition)
-    # Each value is calculated as if the strain was isolated.
+    # IMPORTANT: gives net growth rates under external concentrations but does not account for ecology (i.e., resource competition)
+	# in other words, assumes that everything else is going to be constant, and each value is calculated as if the strain was isolated.
     global d_dd,d_AR
-    _,_,_,U,T,_,Fn,_,_,_,_,_,_ = params.values()
-    return T.T*d_AR / (1+d_dd*T.T/U*(1+Fn/c))-1
+    _,_,D,U,T,_,Fn,_,_,_,_,_,_ = params.values()
+    return D*(T.T*d_AR / (1+d_dd*T.T/U*(1+Fn/c))-1)
 
 def merge_pops(ps1, ps2):
     merged = ps1.copy()
