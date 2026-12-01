@@ -613,17 +613,30 @@ def multivariateGamma(var, shape, spearman=0, means=1, rng=None):
 	# spearman : Spearman correlation of the random variables
 
 	if rng is None:
-		rng = gen_rng()
+        rng = gen_rng()
 
-	var = np.asarray(var, float)
-	means = np.broadcast_to(np.asarray(means, float), (2,))
-	k = means**2 / var
-	theta = var / means
-	latent_corr = 2 * np.sin(np.pi * spearman / 6)
-	z = rng.multivariate_normal(
-		[0, 0], [[1, latent_corr ], [latent_corr , 1]], shape
-	)
-	return gamma.ppf(norm.cdf(z), k, scale=theta)
+    var = np.broadcast_to(np.asarray(var, float), (2,))
+    means = np.broadcast_to(np.asarray(means, float), (2,))
+
+    if np.any(var < 0):
+        raise ValueError("Variances must be nonnegative")
+
+    latent_corr = 2 * np.sin(np.pi * spearman / 6)
+    z = rng.multivariate_normal(
+        [0, 0], [[1, latent_corr], [latent_corr, 1]], shape
+    )
+
+    effects = np.broadcast_to(means, z.shape).copy()
+
+    ix = var > 0
+    k = means[ix]**2 / var[ix]
+    theta = var[ix] / means[ix]
+
+    effects[..., ix] = gamma.ppf(
+        norm.cdf(z[..., ix]), k, scale=theta
+    )
+
+    return effects
 
 def multivariateEffects(var, shape, corr=0, kernel="lognormal",
                         molecule_corr=0, rng=None):
