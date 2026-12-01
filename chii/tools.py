@@ -606,6 +606,25 @@ def formatted_mutEffs(M, U_corr, T_corr, U_vars, T_vars, single_molec, single_se
 
 #========================================================================
 # Below: a new version of generate_mutation_effects + formatted_mutEffs. We need to test their back-compatibility
+def multivariateGamma(var, shape, spearman=0, means=1, rng=None):
+	# using Gaussian copula, defined in terms of the spearman correlation of the generated gamma pair
+
+	# var : Variances of the Gamma marginals
+	# spearman : Spearman correlation of the random variables
+
+	if rng is None:
+		rng = gen_rng()
+
+	var = np.asarray(var, float)
+	means = np.broadcast_to(np.asarray(means, float), (2,))
+	k = means**2 / var
+	theta = var / means
+	latent_corr = 2 * np.sin(np.pi * spearman / 6)
+	z = rng.multivariate_normal(
+		[0, 0], [[1, latent_corr ], [latent_corr , 1]], shape
+	)
+	return gamma.ppf(norm.cdf(z), k, scale=theta)
+
 def multivariateEffects(var, shape, corr=0, kernel="lognormal",
                         molecule_corr=0, rng=None):
     if rng is None:
