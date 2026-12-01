@@ -418,6 +418,8 @@ def generate_mutation_effects(M, U_corr, T_corr, U_vars, T_vars, nsamples=1, sin
 		ribosm_mutEffs = ribosm_mutEffs * (1 - pt) + pt
 	return(trport_mutEffs, ribosm_mutEffs)
 
+from scipy.stats import norm, gamma
+
 def get_c_p_m_star(params):
   U=params['U']
   Fn=params['Fn']
@@ -601,6 +603,105 @@ def formatted_mutEffs(M, U_corr, T_corr, U_vars, T_vars, single_molec, single_se
             Fn_mutEffs,
             T_mutEffs ,
             Ft_mutEffs]
+
+#========================================================================
+# Below: a new version of generate_mutation_effects + formatted_mutEffs. We need to test their back-compatibility
+def multivariateEffects(var, shape, corr=0, kernel="lognormal",
+                        molecule_corr=0, rng=None):
+    if rng is None:
+        rng = gen_rng()
+
+    if not 0 <= molecule_corr <= 1:
+        raise ValueError("molecule_corr must be in [0, 1]")
+
+    if kernel == "lognormal":
+        sampler = lambda s: multivariateLogNorm(
+            np.asarray(var), corr, s, rng
+        )
+    elif kernel == "gamma":
+        sampler = lambda s: multivariateGamma(
+            var, s, spearman=corr, rng=rng
+        )
+    else:
+        raise ValueError("Unknown kernel")
+
+    effects = sampler(shape)
+
+    # Correlation across molecules
+    if molecule_corr > 0:
+        M, nsamples = shape
+        shared = sampler(nsamples)
+        mask = rng.random((M, nsamples, 1)) < np.sqrt(molecule_corr)
+        effects = np.where(mask, shared[None, :, :], effects)
+
+    return effects
+
+def generate_mutation_effects(
+    M, U_corr, T_corr, U_vars, T_vars,
+    nsamples=1,
+    single_molec=True,
+    single_sector=True,
+    single_param=False,
+    rng=None,
+    kernel="lognormal",
+    molecule_corr=0,
+):
+	# M : number of uptake transporters
+	# U_corr : covariance between mutation effects on Kcat and halfsat in uptake transporters
+	# T_corr : covariance between mutation effects on Kcat and halfsat in ribosomes
+	# U_vars : mutation effect variances in Kcat, F for uptakers
+	# T_vars : mutation effect variances in Kcat, F for ribosomes
+	# nsamples : number of mutant strains
+	# single_molec : when mutating uptake, mutate just one transporter at a time
+	# single_sector : mutate just one sector at a time (uptake or translation)
+	# single_param : when mutating uptake, affect only one parameter of the transporter (either Kcat or michaelis const.)
+
+    if rng is None:
+        rng = gen_rng()
+
+    trport_mutEffs = multivariateEffects(
+        U_vars, (M, nsamples), corr=U_corr,
+        kernel=kernel, molecule_corr=molecule_corr, rng=rng
+    )
+    ribosm_mutEffs = multivariateEffects(
+        T_vars, nsamples, corr=T_corr, kernel=kernel, rng=rng
+    )
+
+    if single_molec:
+        meffTEST = np.ones((M, nsamples, 2))
+        mIX = (rng.choice(M, nsamples), np.arange(nsamples))
+
+        if single_param:
+            mIX += (rng.choice(2, nsamples),)
+
+        meffTEST[*mIX] *= trport_mutEffs[*mIX]
+        trport_mutEffs = meffTEST
+
+    if single_sector:
+        mutateSector = rng.choice(2, nsamples)
+
+        pu = mutateSector[None, :, None]
+        pt = mutateSector[:, None]
+
+        trport_mutEffs = trport_mutEffs * pu + 1 - pu
+        ribosm_mutEffs = ribosm_mutEffs * (1 - pt) + pt
+
+    return trport_mutEffs, ribosm_mutEffs
+
+def formatted_mutEffs(M, U_corr, T_corr, U_vars, T_vars, single_molec, single_sector, single_param, rng, nsamples=1, kernel="lognormal", molecule_corr=0):
+    trport_mutEffs, ribosm_mutEffs = generate_mutation_effects(M, U_corr, T_corr, U_vars, T_vars, single_molec=single_molec,single_sector=single_sector, single_param=single_param, rng=rng,nsamples=nsamples, kernel=kernel, molecule_corr=molecule_corr)
+
+    U_mutEffs  = trport_mutEffs[...,0]
+    Fn_mutEffs = trport_mutEffs[...,1]
+    T_mutEffs  = ribosm_mutEffs[...,0]
+    Ft_mutEffs = ribosm_mutEffs[...,1]
+
+    return [U_mutEffs ,
+            Fn_mutEffs,
+            T_mutEffs ,
+            Ft_mutEffs]
+#========================================================================
+
 
 def extinct_by_ID(ps, exIX):
     #exIX: indices that should go extinct
