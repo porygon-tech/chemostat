@@ -643,30 +643,61 @@ def multivariateEffects(var, shape, corr=0, kernel="lognormal",
     if rng is None:
         rng = gen_rng()
 
-    if not 0 <= molecule_corr <= 1:
-        raise ValueError("molecule_corr must be in [0, 1]")
+    var = np.broadcast_to(np.asarray(var, float), (2,))
+
+    # Original behavior when inter-molecule correlation is zero
+    if molecule_corr == 0:
+        if kernel == "lognormal":
+            return multivariateLogNorm(var, corr, shape, rng)
+        elif kernel == "gamma":
+            return multivariateGamma(var, shape, spearman=corr, rng=rng)
+        raise ValueError("Unknown kernel")
+
+    M, nsamples = shape
+
+    # Inter-molecule correlation matrix
+    R_mol = np.full((M, M), molecule_corr, dtype=float)
+    np.fill_diagonal(R_mol, 1)
+
+    # Within-molecule correlation matrix
+    R_param = np.array([[1, corr], [corr, 1]])
+
+    # Full correlation matrix of mutation effects
+    R = np.kron(R_mol, R_param)
+    v = np.tile(var, M)
 
     if kernel == "lognormal":
-        sampler = lambda s: multivariateLogNorm(
-            np.asarray(var), corr, s, rng
+        cov = R * np.sqrt(np.outer(v, v))
+
+        if np.any(cov <= -1):
+            raise ValueError("Infeasible lognormal covariance")
+
+        nCov = np.log1p(cov)
+        nMean = -np.log1p(v) / 2
+
+        z = rng.multivariate_normal(
+            nMean, nCov, nsamples, check_valid="raise"
         )
+        effects = np.exp(z)
+
     elif kernel == "gamma":
-        sampler = lambda s: multivariateGamma(
-            var, s, spearman=corr, rng=rng
+        latent_corr = 2 * np.sin(np.pi * R / 6)
+
+        z = rng.multivariate_normal(
+            np.zeros(2*M), latent_corr, nsamples,
+            check_valid="raise"
         )
+
+        effects = np.ones_like(z)
+        ix = v > 0
+        effects[:, ix] = gamma.ppf(
+            norm.cdf(z[:, ix]), 1/v[ix], scale=v[ix]
+        )
+
     else:
         raise ValueError("Unknown kernel")
 
-    effects = sampler(shape)
-
-    # Correlation across molecules
-    if molecule_corr > 0:
-        M, nsamples = shape
-        shared = sampler(nsamples)
-        mask = rng.random((M, nsamples, 1)) < np.sqrt(molecule_corr)
-        effects = np.where(mask, shared[None, :, :], effects)
-
-    return effects
+    return effects.reshape(nsamples, M, 2).transpose(1, 0, 2)
 
 def generate_mutation_effects(
     M, U_corr, T_corr, U_vars, T_vars,
